@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import os
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Settings:
+    db_path: Path
+    source_db_path: Path | None = None
+    home_dir: Path = Path(".")
+    embedding_backend: str = "hashing"
+    embedding_model: str = "BAAI/bge-m3"
+    embedding_dimension: int = 384
+    reranker_backend: str = "lexical"
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    answer_backend: str = "extractive"
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen3:1.7b"
+    min_evidence_score: float = 0.05
+    api_host: str = "127.0.0.1"
+    api_port: int = 8080
+    source_sync_batch_size: int = 500
+
+    @classmethod
+    def from_env(cls, env_file: str | Path | None = None) -> "Settings":
+        loaded_env = _load_env_file(env_file)
+        default_home = loaded_env.parent if loaded_env else Path.cwd()
+        home_dir = Path(os.getenv("NEWS_RAG_HOME", str(default_home))).expanduser()
+        if not home_dir.is_absolute():
+            home_dir = (default_home / home_dir).resolve()
+        else:
+            home_dir = home_dir.resolve()
+        db_path = _resolve_runtime_path(
+            os.getenv("NEWS_RAG_INDEX_DB_PATH")
+            or os.getenv("NEWS_RAG_DB_PATH", "data/news_rag.db"),
+            home_dir,
+        )
+        source_path_value = os.getenv("NEWS_SOURCE_SQLITE_PATH", "").strip()
+        source_db_path = (
+            _resolve_runtime_path(source_path_value, home_dir)
+            if source_path_value
+            else None
+        )
+        settings = cls(
+            db_path=db_path,
+            source_db_path=source_db_path,
+            home_dir=home_dir,
+            embedding_backend=os.getenv("NEWS_RAG_EMBEDDING_BACKEND", "hashing"),
+            embedding_model=os.getenv("NEWS_RAG_EMBEDDING_MODEL", "BAAI/bge-m3"),
+            embedding_dimension=int(os.getenv("NEWS_RAG_EMBEDDING_DIMENSION", "384")),
+            reranker_backend=os.getenv("NEWS_RAG_RERANKER_BACKEND", "lexical"),
+            reranker_model=os.getenv(
+                "NEWS_RAG_RERANKER_MODEL", "BAAI/bge-reranker-v2-m3"
+            ),
+            answer_backend=os.getenv("NEWS_RAG_ANSWER_BACKEND", "extractive"),
+            ollama_url=os.getenv(
+                "NEWS_RAG_OLLAMA_URL", "http://127.0.0.1:11434"
+            ),
+            ollama_model=os.getenv("NEWS_RAG_OLLAMA_MODEL", "qwen3:1.7b"),
+            min_evidence_score=float(
+                os.getenv("NEWS_RAG_MIN_EVIDENCE_SCORE", "0.05")
+            ),
+            api_host=os.getenv("NEWS_RAG_API_HOST", "127.0.0.1"),
+            api_port=int(os.getenv("NEWS_RAG_API_PORT", "8080")),
+            source_sync_batch_size=int(
+                os.getenv("NEWS_SOURCE_SYNC_BATCH_SIZE", "500")
+            ),
+        )
+        settings.validate()
+        return settings
+
+    def validate(self) -> None:
+        if self.embedding_dimension <= 0:
+            raise ValueError("NEWS_RAG_EMBEDDING_DIMENSION must be positive")
+        if not (0.0 <= self.min_evidence_score <= 1.0):
+            raise ValueError("NEWS_RAG_MIN_EVIDENCE_SCORE must be between 0 and 1")
+        if not (1 <= self.api_port <= 65535):
+            raise ValueError("NEWS_RAG_API_PORT must be between 1 and 65535")
+        if self.source_sync_batch_size <= 0:
+            raise ValueError("NEWS_SOURCE_SYNC_BATCH_SIZE must be positive")
+
+    def to_public_dict(self) -> dict[str, Any]:
+        values = asdict(self)
+        values["db_path"] = str(self.db_path)
+        values["source_db_path"] = (
+            str(self.source_db_path) if self.source_db_path else None
+        )
+        values["home_dir"] = str(self.home_dir)
+        return values
+
+
+def _resolve_runtime_path(value: str, home_dir: Path) -> Path:
+    path = Path(value).expanduser()
+    if str(path) == ":memory:":
+        return path
+    if not path.is_absolute():
+        path = home_dir / path
+    return path.resolve()
+
+
+def _load_env_file(env_file: str | Path | None) -> Path | None:
+    configured = env_file or os.getenv("NEWS_RAG_ENV_FILE")
+    candidate = Path(configured).expanduser() if configured else Path.cwd() / ".env"
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    candidate = candidate.resolve()
+    if not candidate.is_file():
+        return None
+    for raw_line in candidate.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+            value = value[1:-1]
+        if key:
+            os.environ.setdefault(key, value)
+    return candidate

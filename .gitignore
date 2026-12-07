@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.pytest-tmp/
+.venv/
+venv/
+data/*.db
+data/*.db-shm
+data/*.db-wal
+.env
+dist/
+build/
+*.egg-info/
+news-rag-agent-*.zip
+
