@@ -257,15 +257,66 @@ class IndexingService:
         )
         return result
 
+    def _index_batch(self, articles: list[Article]) -> int:
+        """Embed one database batch in two model calls instead of per article."""
+        if not articles:
+            return 0
+
+        results: list[ChunkingResult] = []
+        for article in articles:
+            normalized = self.prepare_article(article)
+            entities = self.entity_extractor.extract(
+                f"{normalized.title}\n{normalized.content}"
+            )
+            results.append(
+                self.chunker.split(normalized, normalized.lead, entities)
+            )
+
+        parent_vectors = self.embedder.embed_documents(
+            [result.parent.search_text for result in results]
+        )
+        child_counts = [len(result.children) for result in results]
+        child_texts = [
+            f"標題：{result.article.title}\n內容：{chunk.text}"
+            for result in results
+            for chunk in result.children
+        ]
+        child_vectors = (
+            self.embedder.embed_documents(child_texts) if child_texts else []
+        )
+
+        child_offset = 0
+        for result, parent_vector, child_count in zip(
+            results, parent_vectors, child_counts
+        ):
+            next_offset = child_offset + child_count
+            # Persist the canonical article before derived nodes so stores with
+            # foreign-key constraints remain consistent.
+            self.article_repository.upsert(result.article)
+            self.search_index.delete_article(result.article.id)
+            self.search_index.upsert_parent(result.parent, parent_vector)
+            self.search_index.upsert_children(
+                result.children,
+                child_vectors[child_offset:next_offset],
+            )
+            self.article_repository.mark_indexed(
+                result.article.id,
+                result.article.content_hash,
+                self.embedder.version,
+            )
+            child_offset = next_offset
+        return len(results)
+
     def index_changed(self, batch_size: int = 100) -> int:
         indexed = 0
         while True:
-            articles = self.article_repository.list_changed(limit=batch_size)
+            articles = self.article_repository.list_changed(
+                limit=batch_size,
+                embedding_version=self.embedder.version,
+            )
             if not articles:
                 break
-            for article in articles:
-                self.index_article(article)
-                indexed += 1
+            indexed += self._index_batch(articles)
             if len(articles) < batch_size:
                 break
         return indexed

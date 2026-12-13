@@ -56,7 +56,8 @@ class RetrievalService:
         child_limit: int = 50,
         candidate_article_limit: int = 20,
         rerank_limit: int = 40,
-        final_chunk_limit: int = 8,
+        final_chunk_limit: int = 20,
+        final_article_limit: int = 10,
         max_chunks_per_article: int = 2,
         context_radius: int = 1,
     ) -> None:
@@ -70,6 +71,7 @@ class RetrievalService:
         self.candidate_article_limit = candidate_article_limit
         self.rerank_limit = rerank_limit
         self.final_chunk_limit = final_chunk_limit
+        self.final_article_limit = final_article_limit
         self.max_chunks_per_article = max_chunks_per_article
         self.context_radius = context_radius
 
@@ -115,12 +117,19 @@ class RetrievalService:
     def _select_reranked(self, results):
         selected = []
         counts: defaultdict[str, int] = defaultdict(int)
+        selected_articles: set[str] = set()
         for result in results:
             article_id = result.document.article_id
             if counts[article_id] >= self.max_chunks_per_article:
                 continue
+            if (
+                article_id not in selected_articles
+                and len(selected_articles) >= self.final_article_limit
+            ):
+                continue
             selected.append(result)
             counts[article_id] += 1
+            selected_articles.add(article_id)
             if len(selected) >= self.final_chunk_limit:
                 break
         return selected
@@ -133,23 +142,28 @@ class RetrievalService:
             scores[result.document.article_id] = max(
                 scores.get(result.document.article_id, float("-inf")), result.score
             )
-        # Parent-only candidates still receive a small context window so broad
-        # article-level queries can be answered.
-        if not matched:
-            for candidate in candidates[:3]:
-                chunks = self.search_index.get_chunks(candidate.article_id, limit=2)
-                if chunks:
-                    matched[candidate.article_id] = [
-                        RerankDocument(
-                            id=chunk.id,
-                            article_id=chunk.article_id,
-                            chunk_index=chunk.index,
-                            text=chunk.text,
-                            retrieval_score=candidate.fused_score,
-                        )
-                        for chunk in chunks
-                    ]
-                    scores[candidate.article_id] = candidate.fused_score
+        # Fill article-level context up to the requested limit with fused
+        # parent/child candidates. Reranked articles retain their rerank score;
+        # fallback candidates use their fused retrieval score.
+        for candidate in candidates:
+            if len(matched) >= self.final_article_limit:
+                break
+            if candidate.article_id in matched:
+                continue
+            chunks = self.search_index.get_chunks(candidate.article_id, limit=1)
+            if not chunks:
+                continue
+            chunk = chunks[0]
+            matched[candidate.article_id] = [
+                RerankDocument(
+                    id=chunk.id,
+                    article_id=chunk.article_id,
+                    chunk_index=chunk.index,
+                    text=chunk.text,
+                    retrieval_score=candidate.fused_score,
+                )
+            ]
+            scores[candidate.article_id] = candidate.fused_score
         articles = {
             article.id: article
             for article in self.article_repository.get_many(list(matched.keys()))
@@ -174,6 +188,7 @@ class RetrievalService:
                     url=article.url,
                     chunks=[expanded[index] for index in sorted(expanded)],
                     score=scores.get(article_id, 0.0),
+                    full_content=article.content,
                 )
             )
         return sorted(evidence, key=lambda item: item.score, reverse=True)

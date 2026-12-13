@@ -12,6 +12,14 @@ from news_rag.interfaces.api import serve
 from news_rag.interfaces.importers import scan_articles, validate_articles
 
 
+def _configure_console_encoding() -> None:
+    """Keep Unicode CLI output valid on Windows code-page consoles."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="news-rag")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -81,6 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_console_encoding()
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
     if args.command == "show-config":
@@ -131,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "reindex":
         container.store.reset_index_status()
+        container.search_index.reset()
         indexed = container.indexing.index_changed()
         print(f"Reindexed {indexed} articles.")
         return 0

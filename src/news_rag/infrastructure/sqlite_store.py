@@ -183,7 +183,9 @@ class SQLiteStore:
         by_id = {row["id"]: self._row_to_article(row) for row in rows}
         return [by_id[article_id] for article_id in article_ids if article_id in by_id]
 
-    def list_changed(self, limit: int = 100) -> list[Article]:
+    def list_changed(
+        self, limit: int = 100, embedding_version: str | None = None
+    ) -> list[Article]:
         with self._connection() as connection:
             rows = connection.execute(
                 """
@@ -193,10 +195,11 @@ class SQLiteStore:
                 WHERE a.index_status != 'indexed'
                    OR m.article_id IS NULL
                    OR m.content_hash != a.content_hash
+                   OR (? IS NOT NULL AND m.embedding_version != ?)
                 ORDER BY a.updated_at, a.id
                 LIMIT ?
                 """,
-                (limit,),
+                (embedding_version, embedding_version, limit),
             ).fetchall()
         return [self._row_to_article(row) for row in rows]
 
@@ -267,6 +270,11 @@ class SQLiteStore:
             )
 
     # SearchIndex implementation
+    def reset(self) -> None:
+        with self._connection() as connection:
+            connection.execute("DELETE FROM chunks")
+            connection.execute("DELETE FROM parents")
+
     def delete_article(self, article_id: str) -> None:
         with self._connection() as connection:
             connection.execute("DELETE FROM chunks WHERE article_id = ?", (article_id,))

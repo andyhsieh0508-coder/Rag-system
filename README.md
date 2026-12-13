@@ -13,6 +13,7 @@
 - 可切換 Sentence Transformers embedding、reranker 與 Ollama 本機 LLM。
 - 支援 PowerShell CLI 問答，也可選擇啟動 HTTP API 供網站呼叫。
 - 支援新聞資料庫完整同步與依 `updated_at` 進行增量同步。
+- Child chunks 完成 reranking 後，回答階段會載入排名最高的 10 篇新聞全文；每篇最多提供 1,000 字給 LLM。
 
 ## 資料庫設計
 
@@ -126,6 +127,8 @@ news-rag ask "台積電最近有什麼投資計畫？"
 news-rag ask "台積電最近有什麼投資計畫？" --json
 ```
 
+檢索與 reranking 仍以 Parent／Child 為單位；最後依命中的 `article_id` 讀取完整新聞內容，最多取 10 篇，每篇最多 1,000 字，作為回答模型的證據。
+
 ## 使用本機模型
 
 ### Embedding 模型
@@ -134,6 +137,30 @@ news-rag ask "台積電最近有什麼投資計畫？" --json
 
 ```powershell
 python -m pip install -e ".[models]"
+```
+
+Qdrant 與 BGE-M3 的完整搜尋後端：
+
+```powershell
+python -m pip install -e ".[models,qdrant]"
+docker compose up -d qdrant
+```
+
+`.env` 需要同時指定搜尋後端和 embedding 模型：
+
+```dotenv
+NEWS_RAG_SEARCH_BACKEND=qdrant
+NEWS_RAG_QDRANT_URL=http://127.0.0.1:6333
+NEWS_RAG_QDRANT_PARENT_COLLECTION=news_parents_bge_m3_v1
+NEWS_RAG_QDRANT_CHILD_COLLECTION=news_children_bge_m3_v1
+NEWS_RAG_EMBEDDING_BACKEND=sentence_transformer
+NEWS_RAG_EMBEDDING_MODEL=BAAI/bge-m3
+```
+
+第一次切換、更換 embedding 模型或修改切塊規則後，必須重建向量索引：
+
+```powershell
+news-rag reindex
 ```
 
 在 `.env` 設定 Sentence Transformers 模型：
@@ -149,7 +176,24 @@ NEWS_RAG_EMBEDDING_MODEL=BAAI/bge-m3
 news-rag reindex
 ```
 
-### Ollama 回答模型
+### 高科 iAI 回答模型
+
+正式回答端使用高科 iAI 的 OpenAI 相容 Chat Completions API：
+
+```dotenv
+NEWS_RAG_ANSWER_BACKEND=iai
+NEWS_RAG_IAI_URL=https://www.iai.nkust.edu.tw/aihub
+NEWS_RAG_IAI_API_KEY=請填入個人金鑰
+NEWS_RAG_IAI_MODEL=Furen-std
+NEWS_RAG_IAI_TIMEOUT=180.0
+NEWS_RAG_IAI_TEMPERATURE=0.0
+NEWS_RAG_IAI_TOP_P=0.5
+NEWS_RAG_IAI_MAX_OUTPUT_TOKENS=512
+```
+
+金鑰只應存放在不納入 Git 的 `.env`。`show-config` 顯示設定時會將金鑰遮蔽為 `***`。
+
+### Ollama 回答模型（選用）
 
 先安裝並啟動 Ollama，再確認已下載指定模型，例如：
 
@@ -163,7 +207,14 @@ news-rag ask "台積電最近有什麼投資計畫？" --llm --model qwen3:1.7b
 ```dotenv
 NEWS_RAG_OLLAMA_URL=http://127.0.0.1:11434
 NEWS_RAG_OLLAMA_MODEL=qwen3:1.7b
+NEWS_RAG_OLLAMA_TEMPERATURE=0.0
+NEWS_RAG_OLLAMA_TOP_P=0.5
+NEWS_RAG_OLLAMA_TOP_K=10
+NEWS_RAG_OLLAMA_SEED=42
+NEWS_RAG_OLLAMA_MAX_OUTPUT_TOKENS=512
 ```
+
+以上預設採用保守、可重現的生成設定。`temperature` 越高，回答變化越大；新聞問答建議維持 `0.0`。這些參數只限制 LLM 的生成行為，不能取代檢索與證據驗證。
 
 ## 選用：啟動 HTTP API
 
@@ -211,8 +262,8 @@ news-rag import sample_data/news.jsonl --index
 3. `ArticleNormalizer` 清理內容，`ParentChildChunker` 建立 Parent 與 Child chunks。
 4. `EmbeddingModel` 建立向量，並寫入 `SearchIndex`。
 5. 問答時分別執行 BM25 與 Dense Search，再以 RRF 融合。
-6. 候選內容經 rerank、文章聚合及相鄰 chunk 擴展。
-7. Evidence Gate 判定證據是否足夠，再產生附引用的回答。
+6. 候選 Child chunks 經 rerank 後聚合成最多 10 篇新聞。
+7. Evidence Gate 判定證據是否足夠，再讀取每篇最多 1,000 字的完整新聞內容，產生附引用的回答。
 
 ## 專案分層
 

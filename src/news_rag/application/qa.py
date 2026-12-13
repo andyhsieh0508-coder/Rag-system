@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from datetime import date, datetime, timedelta
 
 from news_rag.application.ingestion import DEFAULT_ENTITY_ALIASES
@@ -8,6 +9,7 @@ from news_rag.domain.models import (
     Citation,
     Evidence,
     EvidenceStatus,
+    NO_RELEVANT_DATA_ANSWER,
     QueryPlan,
     QueryType,
     SearchFilters,
@@ -58,6 +60,21 @@ class RuleBasedQueryAnalyzer:
     @staticmethod
     def _time_range(question: str) -> tuple[date | None, date | None]:
         today = date.today()
+        year_month = re.search(
+            r"(?P<year>(?:19|20)\d{2})\s*年?\s*(?P<month>1[0-2]|0?[1-9])\s*月",
+            question,
+        )
+        if year_month:
+            year = int(year_month.group("year"))
+            month = int(year_month.group("month"))
+            return (
+                date(year, month, 1),
+                date(year, month, monthrange(year, month)[1]),
+            )
+        year_only = re.search(r"(?P<year>(?:19|20)\d{2})\s*年", question)
+        if year_only:
+            year = int(year_only.group("year"))
+            return date(year, 1, 1), date(year, 12, 31)
         if "今天" in question:
             return today, today
         if "上週" in question or "上周" in question:
@@ -168,32 +185,36 @@ class AnswerGenerator:
     def __init__(
         self,
         model: AnswerModel,
-        max_evidence_chars: int = 10000,
-        max_evidence_items: int = 5,
+        max_evidence_items: int = 10,
+        max_article_chars: int = 1000,
     ) -> None:
         self.model = model
-        self.max_evidence_chars = max_evidence_chars
         self.max_evidence_items = max_evidence_items
+        self.max_article_chars = max_article_chars
 
     def generate(self, question: str, evidence: list[Evidence]) -> str:
         blocks: list[str] = []
-        used = 0
         for index, item in enumerate(evidence[: self.max_evidence_items], start=1):
             published = item.published_at.date().isoformat() if item.published_at else "日期不明"
+            article_content = item.full_content.strip()
+            if not article_content:
+                article_content = "\n".join(chunk.text for chunk in item.chunks).strip()
+            article_content = article_content[: self.max_article_chars]
             block = (
                 f"[E{index}] article_id={item.article_id}\n"
                 f"標題：{item.title}\n來源：{item.source}\n日期：{published}\n"
-                f"內容：{' '.join(chunk.text for chunk in item.chunks)}"
+                f"全文：{article_content}"
             )
-            if blocks and used + len(block) > self.max_evidence_chars:
-                break
             blocks.append(block)
-            used += len(block)
         return self.model.generate(question, "\n\n".join(blocks))
 
 
 class CitationVerifier:
     _citation_pattern = re.compile(r"\[E(\d+)\]")
+
+    @staticmethod
+    def is_no_evidence_answer(answer: str) -> bool:
+        return NO_RELEVANT_DATA_ANSWER in answer
 
     def build_and_verify(
         self, answer: str, evidence: list[Evidence]

@@ -45,7 +45,7 @@ class HashingEmbeddingModel:
 
 
 class SentenceTransformerEmbeddingModel:
-    def __init__(self, model_name: str = "BAAI/bge-m3") -> None:
+    def __init__(self, model_name: str) -> None:
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError as exc:
@@ -54,10 +54,16 @@ class SentenceTransformerEmbeddingModel:
             ) from exc
         self.model_name = model_name
         self.model = SentenceTransformer(model_name)
+        dimension = self.model.get_sentence_embedding_dimension()
+        if not dimension:
+            raise ModelUnavailableError(
+                f"embedding model {model_name!r} did not report its vector dimension"
+            )
+        self.dimension = int(dimension)
 
     @property
     def version(self) -> str:
-        return self.model_name
+        return f"sentence-transformers:{self.model_name}:normalized-v1"
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
@@ -97,7 +103,7 @@ class LexicalReranker:
 
 
 class CrossEncoderReranker:
-    def __init__(self, model_name: str = "BAAI/bge-reranker-v2-m3") -> None:
+    def __init__(self, model_name: str) -> None:
         try:
             from sentence_transformers import CrossEncoder
         except ImportError as exc:

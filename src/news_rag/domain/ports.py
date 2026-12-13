@@ -25,7 +25,9 @@ class ArticleRepository(Protocol):
 
     def get_many(self, article_ids: Sequence[str]) -> list[Article]: ...
 
-    def list_changed(self, limit: int = 100) -> list[Article]: ...
+    def list_changed(
+        self, limit: int = 100, embedding_version: str | None = None
+    ) -> list[Article]: ...
 
     def mark_indexed(
         self, article_id: str, content_hash: str, embedding_version: str
@@ -51,6 +53,8 @@ class SyncStateRepository(Protocol):
 
 
 class SearchIndex(Protocol):
+    def reset(self) -> None: ...
+
     def upsert_parent(self, node: ParentNode, vector: Sequence[float]) -> None: ...
 
     def upsert_children(
@@ -83,6 +87,9 @@ class SearchIndex(Protocol):
 
 
 class EmbeddingModel(Protocol):
+    @property
+    def dimension(self) -> int: ...
+
     @property
     def version(self) -> str: ...
 

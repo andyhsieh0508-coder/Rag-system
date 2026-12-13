@@ -10,7 +10,7 @@ User question
   -> Evidence Gate
       -> insufficient: refuse without citations
       -> sufficient: build controlled evidence prompt
-  -> Ollama LLM
+  -> NKUST iAI LLM (or optional Ollama fallback)
   -> Citation verification
   -> AnswerResult
 ```
@@ -55,9 +55,10 @@ python -X utf8 -m news_rag.interfaces.cli ask `
 啟動 API 前設定：
 
 ```powershell
-$env:NEWS_RAG_ANSWER_BACKEND="ollama"
-$env:NEWS_RAG_OLLAMA_MODEL="qwen3:1.7b"
-$env:NEWS_RAG_OLLAMA_URL="http://127.0.0.1:11434"
+$env:NEWS_RAG_ANSWER_BACKEND="iai"
+$env:NEWS_RAG_IAI_URL="https://www.iai.nkust.edu.tw/aihub"
+$env:NEWS_RAG_IAI_API_KEY="<your-api-key>"
+$env:NEWS_RAG_IAI_MODEL="Furen-std"
 $env:PYTHONPATH="src"
 python -m news_rag.interfaces.cli serve --host 127.0.0.1 --port 8080
 ```

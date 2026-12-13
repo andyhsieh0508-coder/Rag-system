@@ -3,7 +3,7 @@ from pathlib import Path
 
 from news_rag.bootstrap import AppContainer
 from news_rag.config import Settings
-from news_rag.domain.models import Article, EvidenceStatus
+from news_rag.domain.models import Article, EvidenceStatus, NO_RELEVANT_DATA_ANSWER
 
 
 def build_container():
@@ -65,7 +65,7 @@ def test_no_answer_does_not_invent_citation():
 
     assert result.evidence_status == EvidenceStatus.INSUFFICIENT
     assert result.citations == []
-    assert "沒有足夠證據" in result.answer
+    assert result.answer == NO_RELEVANT_DATA_ANSWER
 
 
 def test_reindex_is_idempotent():

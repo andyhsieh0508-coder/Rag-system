@@ -11,14 +11,32 @@ class Settings:
     db_path: Path
     source_db_path: Path | None = None
     home_dir: Path = Path(".")
+    search_backend: str = "sqlite"
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_api_key: str | None = None
+    qdrant_parent_collection: str = "news_parents_bge_m3_v1"
+    qdrant_child_collection: str = "news_children_bge_m3_v1"
+    qdrant_timeout: float = 10.0
     embedding_backend: str = "hashing"
     embedding_model: str = "BAAI/bge-m3"
     embedding_dimension: int = 384
     reranker_backend: str = "lexical"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     answer_backend: str = "extractive"
+    iai_url: str = "https://www.iai.nkust.edu.tw/aihub"
+    iai_api_key: str | None = None
+    iai_model: str = "Furen-std"
+    iai_timeout: float = 180.0
+    iai_temperature: float = 0.0
+    iai_top_p: float = 0.5
+    iai_max_output_tokens: int = 512
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen3:1.7b"
+    ollama_temperature: float = 0.0
+    ollama_top_p: float = 0.5
+    ollama_top_k: int = 10
+    ollama_seed: int = 42
+    ollama_max_output_tokens: int = 512
     min_evidence_score: float = 0.05
     api_host: str = "127.0.0.1"
     api_port: int = 8080
@@ -48,6 +66,18 @@ class Settings:
             db_path=db_path,
             source_db_path=source_db_path,
             home_dir=home_dir,
+            search_backend=os.getenv("NEWS_RAG_SEARCH_BACKEND", "sqlite"),
+            qdrant_url=os.getenv(
+                "NEWS_RAG_QDRANT_URL", "http://127.0.0.1:6333"
+            ),
+            qdrant_api_key=os.getenv("NEWS_RAG_QDRANT_API_KEY") or None,
+            qdrant_parent_collection=os.getenv(
+                "NEWS_RAG_QDRANT_PARENT_COLLECTION", "news_parents_bge_m3_v1"
+            ),
+            qdrant_child_collection=os.getenv(
+                "NEWS_RAG_QDRANT_CHILD_COLLECTION", "news_children_bge_m3_v1"
+            ),
+            qdrant_timeout=float(os.getenv("NEWS_RAG_QDRANT_TIMEOUT", "10.0")),
             embedding_backend=os.getenv("NEWS_RAG_EMBEDDING_BACKEND", "hashing"),
             embedding_model=os.getenv("NEWS_RAG_EMBEDDING_MODEL", "BAAI/bge-m3"),
             embedding_dimension=int(os.getenv("NEWS_RAG_EMBEDDING_DIMENSION", "384")),
@@ -56,10 +86,32 @@ class Settings:
                 "NEWS_RAG_RERANKER_MODEL", "BAAI/bge-reranker-v2-m3"
             ),
             answer_backend=os.getenv("NEWS_RAG_ANSWER_BACKEND", "extractive"),
+            iai_url=os.getenv(
+                "NEWS_RAG_IAI_URL", "https://www.iai.nkust.edu.tw/aihub"
+            ),
+            iai_api_key=os.getenv("NEWS_RAG_IAI_API_KEY") or None,
+            iai_model=os.getenv("NEWS_RAG_IAI_MODEL", "Furen-std"),
+            iai_timeout=float(os.getenv("NEWS_RAG_IAI_TIMEOUT", "180.0")),
+            iai_temperature=float(
+                os.getenv("NEWS_RAG_IAI_TEMPERATURE", "0.0")
+            ),
+            iai_top_p=float(os.getenv("NEWS_RAG_IAI_TOP_P", "0.5")),
+            iai_max_output_tokens=int(
+                os.getenv("NEWS_RAG_IAI_MAX_OUTPUT_TOKENS", "512")
+            ),
             ollama_url=os.getenv(
                 "NEWS_RAG_OLLAMA_URL", "http://127.0.0.1:11434"
             ),
             ollama_model=os.getenv("NEWS_RAG_OLLAMA_MODEL", "qwen3:1.7b"),
+            ollama_temperature=float(
+                os.getenv("NEWS_RAG_OLLAMA_TEMPERATURE", "0.0")
+            ),
+            ollama_top_p=float(os.getenv("NEWS_RAG_OLLAMA_TOP_P", "0.5")),
+            ollama_top_k=int(os.getenv("NEWS_RAG_OLLAMA_TOP_K", "10")),
+            ollama_seed=int(os.getenv("NEWS_RAG_OLLAMA_SEED", "42")),
+            ollama_max_output_tokens=int(
+                os.getenv("NEWS_RAG_OLLAMA_MAX_OUTPUT_TOKENS", "512")
+            ),
             min_evidence_score=float(
                 os.getenv("NEWS_RAG_MIN_EVIDENCE_SCORE", "0.05")
             ),
@@ -73,10 +125,49 @@ class Settings:
         return settings
 
     def validate(self) -> None:
+        if self.answer_backend not in {"extractive", "iai", "ollama"}:
+            raise ValueError(
+                "NEWS_RAG_ANSWER_BACKEND must be 'extractive', 'iai', or 'ollama'"
+            )
+        if self.answer_backend == "iai" and not self.iai_api_key:
+            raise ValueError(
+                "NEWS_RAG_IAI_API_KEY must be configured when "
+                "NEWS_RAG_ANSWER_BACKEND is 'iai'"
+            )
+        if not self.iai_url.strip():
+            raise ValueError("NEWS_RAG_IAI_URL must not be empty")
+        if not self.iai_model.strip():
+            raise ValueError("NEWS_RAG_IAI_MODEL must not be empty")
+        if self.iai_timeout <= 0:
+            raise ValueError("NEWS_RAG_IAI_TIMEOUT must be positive")
+        if not (0.0 <= self.iai_temperature <= 2.0):
+            raise ValueError("NEWS_RAG_IAI_TEMPERATURE must be between 0 and 2")
+        if not (0.0 < self.iai_top_p <= 1.0):
+            raise ValueError("NEWS_RAG_IAI_TOP_P must be greater than 0 and at most 1")
+        if self.iai_max_output_tokens <= 0:
+            raise ValueError("NEWS_RAG_IAI_MAX_OUTPUT_TOKENS must be positive")
+        if self.search_backend not in {"sqlite", "qdrant"}:
+            raise ValueError("NEWS_RAG_SEARCH_BACKEND must be 'sqlite' or 'qdrant'")
+        if self.qdrant_timeout <= 0:
+            raise ValueError("NEWS_RAG_QDRANT_TIMEOUT must be positive")
+        if not self.qdrant_parent_collection.strip():
+            raise ValueError("NEWS_RAG_QDRANT_PARENT_COLLECTION must not be empty")
+        if not self.qdrant_child_collection.strip():
+            raise ValueError("NEWS_RAG_QDRANT_CHILD_COLLECTION must not be empty")
+        if self.qdrant_parent_collection == self.qdrant_child_collection:
+            raise ValueError("Qdrant parent and child collections must be different")
         if self.embedding_dimension <= 0:
             raise ValueError("NEWS_RAG_EMBEDDING_DIMENSION must be positive")
         if not (0.0 <= self.min_evidence_score <= 1.0):
             raise ValueError("NEWS_RAG_MIN_EVIDENCE_SCORE must be between 0 and 1")
+        if not (0.0 <= self.ollama_temperature <= 2.0):
+            raise ValueError("NEWS_RAG_OLLAMA_TEMPERATURE must be between 0 and 2")
+        if not (0.0 < self.ollama_top_p <= 1.0):
+            raise ValueError("NEWS_RAG_OLLAMA_TOP_P must be greater than 0 and at most 1")
+        if self.ollama_top_k <= 0:
+            raise ValueError("NEWS_RAG_OLLAMA_TOP_K must be positive")
+        if self.ollama_max_output_tokens <= 0:
+            raise ValueError("NEWS_RAG_OLLAMA_MAX_OUTPUT_TOKENS must be positive")
         if not (1 <= self.api_port <= 65535):
             raise ValueError("NEWS_RAG_API_PORT must be between 1 and 65535")
         if self.source_sync_batch_size <= 0:
@@ -89,6 +180,10 @@ class Settings:
             str(self.source_db_path) if self.source_db_path else None
         )
         values["home_dir"] = str(self.home_dir)
+        if values.get("qdrant_api_key"):
+            values["qdrant_api_key"] = "***"
+        if values.get("iai_api_key"):
+            values["iai_api_key"] = "***"
         return values
 
 
@@ -123,5 +218,18 @@ def _load_env_file(env_file: str | Path | None) -> Path | None:
         if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
             value = value[1:-1]
         if key:
+            # The two database path variables are aliases. An explicitly set
+            # legacy variable must therefore also override the new name from
+            # the .env file, just as it would override the same variable name.
+            if (
+                key == "NEWS_RAG_INDEX_DB_PATH"
+                and "NEWS_RAG_DB_PATH" in os.environ
+            ):
+                continue
+            if (
+                key == "NEWS_RAG_DB_PATH"
+                and "NEWS_RAG_INDEX_DB_PATH" in os.environ
+            ):
+                continue
             os.environ.setdefault(key, value)
     return candidate

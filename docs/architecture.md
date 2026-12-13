@@ -7,7 +7,7 @@ The repository is a modular monolith with two process roles:
 1. API/CLI process: validates a question, executes the QA graph and returns an answer.
 2. Index process: imports changed articles, creates parent/child nodes and updates search indexes.
 
-The local adapter uses SQLite for both canonical articles and the rebuildable search index. Production adapters are expected to map the same ports to MySQL and Qdrant after the actual MySQL schema and Qdrant deployment are available.
+SQLite remains the canonical local article, sync-state and index-manifest store. The rebuildable search index is selected with `NEWS_RAG_SEARCH_BACKEND`: `sqlite` keeps the dependency-free development adapter, while `qdrant` uses separate parent and child Qdrant collections.
 
 ## Dependency direction
 
@@ -30,8 +30,8 @@ Indexing is idempotent rather than distributed-transactional:
 1. Normalize and hash the article.
 2. Persist canonical article.
 3. Delete old derived nodes for the article.
-4. Upsert parent and child nodes.
-5. Mark `content_hash + embedding_version` as indexed.
+4. Upsert parent and child nodes and wait for the search backend to confirm the writes.
+5. Mark `content_hash + embedding_version` as indexed only after both writes succeed.
 
 Deterministic chunk IDs and upsert semantics make a failed job safe to retry.
 
@@ -51,8 +51,8 @@ Deterministic chunk IDs and upsert semantics make a failed job safe to retry.
 | Port | Local implementation | Production target |
 |---|---|---|
 | `ArticleRepository` | `SQLiteStore` | MySQL read repository |
-| `SearchIndex` | `SQLiteStore` | Qdrant parent/child collections |
-| `EmbeddingModel` | `HashingEmbeddingModel` | `BAAI/bge-m3` |
+| `SearchIndex` | `SQLiteStore` | `QdrantSearchIndex` with parent/child collections |
+| `EmbeddingModel` | `HashingEmbeddingModel` | normalized `BAAI/bge-m3` dense vectors |
 | `Reranker` | `LexicalReranker` | `BAAI/bge-reranker-v2-m3` |
 | `AnswerModel` | `ExtractiveAnswerModel` | Ollama/local Qwen |
 | Graph runtime | `LocalQAGraph` | LangGraph `StateGraph` |
@@ -62,5 +62,6 @@ Deterministic chunk IDs and upsert semantics make a failed job safe to retry.
 - The dependency-free embedding and reranker validate software behavior, not final retrieval quality.
 - The rule-based query analyzer supports basic entity aliases and simple date expressions.
 - The local SQLite index performs linear scans and is intended for local validation only.
+- Qdrant hybrid retrieval requires Qdrant server and Python client 1.20.x because it uses BM25 scoring on a multilingual full-text payload index.
 - HTTP binding can be restricted by the execution sandbox; CLI behavior is the reference local test path.
 

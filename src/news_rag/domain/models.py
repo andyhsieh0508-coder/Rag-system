@@ -6,6 +6,9 @@ from enum import Enum
 from typing import Any
 
 
+NO_RELEVANT_DATA_ANSWER = "目前資料庫沒有符合問題條件的相關新聞資料。"
+
+
 class QueryType(str, Enum):
     FACT = "fact"
     SEARCH = "search"
@@ -123,6 +126,7 @@ class Evidence:
     url: str
     chunks: list[ArticleChunk]
     score: float
+    full_content: str = ""
 
     @property
     def text(self) -> str:

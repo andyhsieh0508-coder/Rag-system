@@ -16,6 +16,7 @@ from news_rag.domain.models import (
     AnswerResult,
     EvidenceStatus,
     InvalidQueryError,
+    NO_RELEVANT_DATA_ANSWER,
     QueryPlan,
     RetrievalResult,
 )
@@ -86,7 +87,7 @@ class QANodes:
 
     def no_evidence(self, state: QAState) -> dict[str, Any]:
         return {
-            "final_answer": "目前資料庫中沒有足夠證據可以回答這個問題。",
+            "final_answer": NO_RELEVANT_DATA_ANSWER,
             "citations": [],
         }
 
@@ -97,6 +98,12 @@ class QANodes:
 
     def verify_answer(self, state: QAState) -> dict[str, Any]:
         evidence = state["retrieval_result"].evidence
+        if self.citation_verifier.is_no_evidence_answer(state["draft_answer"]):
+            return {
+                "final_answer": NO_RELEVANT_DATA_ANSWER,
+                "citations": [],
+                "evidence_status": EvidenceStatus.INSUFFICIENT,
+            }
         citations = self.citation_verifier.build_and_verify(
             state["draft_answer"], evidence
         )
